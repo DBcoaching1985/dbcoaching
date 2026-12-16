@@ -278,6 +278,14 @@ h1, h2, h3 { font-family: var(--font-display); line-height: 1.15; text-wrap: bal
 <meta name="description" content="Banque de données de 307 fiches d'exercices d'entraînement de football U11, U13, U15 et U18, classées par thèmes, procédés et phases de jeu.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ffffff'/%3E%3Crect x='7' y='7' width='18' height='18' rx='2.5' fill='none' stroke='%23161616' stroke-width='1.8'/%3E%3Cpath d='M16 7v18' stroke='%23161616' stroke-width='1.2'/%3E%3Ccircle cx='16' cy='16' r='3.4' fill='none' stroke='%23161616' stroke-width='1.2'/%3E%3Ccircle cx='16' cy='16' r='1.8' fill='%23161616'/%3E%3C/svg%3E">
 
+<style id="tlg-style">
+.tlg-btn{ display:inline-flex; align-items:center; gap:.35rem; border:none; cursor:pointer; font:inherit; font-weight:700; color:#fff; background:#16a34a; border-radius:999px; box-shadow:0 2px 10px rgba(0,0,0,.35); }
+.card-media .tlg-btn{ position:absolute; left:.7rem; bottom:.7rem; z-index:3; font-size:.75rem; padding:.42rem .75rem; }
+.card-media .tlg-btn:hover, .modal-actions .tlg-btn:hover{ background:#15803d; }
+.modal-actions .tlg-btn{ font-size:.8rem; padding:.5rem .9rem; border-radius:10px; box-shadow:none; white-space:nowrap; }
+@media (max-width:720px){ .modal-actions .tlg-btn .l{ display:none; } }
+#tlg-toast{ position:fixed; left:50%; bottom:22px; transform:translateX(-50%); z-index:99999; background:#111827; color:#fff; padding:11px 18px; border-radius:12px; font-size:.9rem; box-shadow:0 8px 30px rgba(0,0,0,.45); max-width:92vw; text-align:center; }
+</style>
 </head>
 <body>
 
@@ -11312,5 +11320,97 @@ button.in-q:hover { border-color: var(--text-muted); }
   apply();
 })();
 
+</script>
+<script id="tlg-import">
+/* ===== DB Coaching → Tactileague : « Importer dans Tactileague » =====
+   Envoie l'image de la fiche + ses infos (catégorie, procédé, thème, surface, joueurs, durée) à Tactileague,
+   qui lit l'image avec l'IA et pré-remplit une NOUVELLE fiche dans sa banque d'exercices (à vérifier avant d'enregistrer).
+   >>> Adresse de votre Tactileague : à corriger ici si elle est différente <<< */
+(function () {
+  'use strict';
+  var TACTILEAGUE_URL = 'https://tactileague.github.io/';
+  var PHASES = ['Déséquilibrer / Finir', 'Conserver / Progresser', 'Protéger son but', "S'opposer à la progression"];
+  function txt(el) { return el ? el.textContent.replace(/\s+/g, ' ').trim() : ''; }
+
+  function toast(m, ms) {
+    var t = document.getElementById('tlg-toast');
+    if (!t) { t = document.createElement('div'); t.id = 'tlg-toast'; document.body.appendChild(t); }
+    t.textContent = m; t.hidden = false; clearTimeout(t._t); t._t = setTimeout(function () { t.hidden = true; }, ms || 3500);
+  }
+
+  /* Infos lues sur la carte */
+  function metaDeCarte(c) {
+    var fiche = txt(c.querySelector('.card-fiche'));
+    var meta = { source: 'DB Coaching', fiche: fiche };
+    var cat = txt(c.querySelector('.badge.cat')); if (cat) meta.categorie = cat;
+    var type = txt(c.querySelector('.badge.type')); if (type) meta.procede = type.replace(/\s*\d+$/, '');
+    var m = /n°\s*(\d+)/.exec(fiche); if (m) meta.numero = m[1];
+    var h3 = txt(c.querySelector('h3')); if (h3) meta.objectif = h3;
+    var fam = txt(c.querySelector('.tag.fam')); if (fam) meta.theme = fam;
+    var techs = Array.prototype.map.call(c.querySelectorAll('.tag.tech'), txt).filter(Boolean);
+    var phase = techs.filter(function (t) { return PHASES.indexOf(t) !== -1; })[0];
+    var tech = techs.filter(function (t) { return PHASES.indexOf(t) === -1; });
+    if (phase) meta.phase = phase; if (tech.length) meta.technique = tech.join(', ');
+    Array.prototype.forEach.call(c.querySelectorAll('.card-meta span'), function (sp) {
+      var t = txt(sp);
+      if (/\d+(?:,\d+)?\s*x\s*\d+/i.test(t) || /circuit/i.test(t)) meta.surface = t.replace(/\s+/g, '');
+      else if (/joueur/i.test(t)) { var j = /(\d+)/.exec(t); if (j) meta.joueurs = j[1]; }
+      else if (/'/.test(t)) meta.duree = t;
+    });
+    return meta;
+  }
+  function imageDeCarte(c) { var i = c.querySelector('.card-media img'); return i ? (i.currentSrc || i.src) : ''; }
+
+  /* Envoi : ouvre Tactileague puis lui transmet la fiche (renvoyée jusqu'à l'accusé de réception) */
+  function envoyer(card) {
+    var image = imageDeCarte(card);
+    if (!image) { alert("Image de la fiche introuvable."); return; }
+    var payload = { type: 'dbcoaching-exo', id: 'dbc' + Date.now(), image: image, meta: metaDeCarte(card) };
+    var origin; try { origin = new URL(TACTILEAGUE_URL).origin; } catch (e) { alert("Adresse de Tactileague invalide dans la page."); return; }
+    var w = window.open(TACTILEAGUE_URL, '_blank');
+    if (!w) { alert("Le navigateur a bloqué l'ouverture de Tactileague : autorisez les fenêtres pop-up pour ce site puis réessayez."); return; }
+    toast("Ouverture de Tactileague… la fiche va s'y pré-remplir.", 5000);
+    var ok = false, n = 0;
+    function envoi() { try { w.postMessage(payload, origin); } catch (e) {} }
+    function onMsg(e) {
+      if (e.origin !== origin || !e.data) return;
+      if (e.data.type === 'dbcoaching-ack' && e.data.id === payload.id) { ok = true; window.removeEventListener('message', onMsg); toast('✅ Fiche envoyée à Tactileague.', 3000); }
+      else if (e.data.type === 'tactileague-ready') envoi();
+    }
+    window.addEventListener('message', onMsg);
+    var t = setInterval(function () {
+      if (ok || w.closed || ++n > 120) { clearInterval(t); if (!ok) window.removeEventListener('message', onMsg); return; }
+      envoi();
+    }, 700);
+  }
+
+  var SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"></path></svg>';
+
+  /* Un bouton sur chaque carte */
+  Array.prototype.forEach.call(document.querySelectorAll('#grid .card'), function (c) {
+    var media = c.querySelector('.card-media'); if (!media || media.querySelector('.tlg-btn')) return;
+    var b = document.createElement('button'); b.type = 'button'; b.className = 'tlg-btn';
+    b.title = 'Importer cet exercice dans Tactileague'; b.innerHTML = SVG + 'Tactileague';
+    b.addEventListener('click', function (e) { e.stopPropagation(); e.preventDefault(); envoyer(c); });
+    b.addEventListener('keydown', function (e) { e.stopPropagation(); });
+    media.appendChild(b);
+  });
+
+  /* Un bouton dans la fiche en plein écran (fiche affichée = celle dont l'image correspond) */
+  var actions = document.querySelector('.modal-actions'), close = document.getElementById('modalClose');
+  if (actions && close && !actions.querySelector('.tlg-btn')) {
+    var mb = document.createElement('button'); mb.type = 'button'; mb.className = 'tlg-btn'; mb.id = 'modalTlg';
+    mb.title = 'Importer cette fiche dans Tactileague'; mb.innerHTML = SVG + '<span class="l">Importer dans Tactileague</span>';
+    mb.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var img = document.getElementById('modalImg'), src = img ? img.src : '', found = null;
+      var cards = document.querySelectorAll('#grid .card');
+      for (var i = 0; i < cards.length; i++) { var ci = cards[i].querySelector('.card-media img'); if (ci && ci.src === src) { found = cards[i]; break; } }
+      if (!found) { alert("Impossible de retrouver la fiche affichée."); return; }
+      envoyer(found);
+    });
+    actions.insertBefore(mb, close);
+  }
+})();
 </script>
 </body></html>
